@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   Loader,
   Modal,
   ModalSize,
@@ -17,11 +18,11 @@ import { css } from 'styled-components';
 import { Box, ButtonCloseModal, Text } from '@/components';
 import { useMediaUrl } from '@/core';
 import { useEditorStore } from '@/docs/doc-editor/stores/useEditorStore';
-import { type Doc, useTrans } from '@/docs/doc-management';
+import { type Doc, startsWithTitle, useTrans } from '@/docs/doc-management';
 import { fallbackLng } from '@/i18n/config';
 
 import ModulesExport from '../hooks/';
-import { downloadFile, getExportFilename } from '../utils';
+import { createTitleBlock, downloadFile, getExportFilename } from '../utils';
 import { expandDocChildrenBlocks } from '../utils_doc_children';
 import {
   addMediaFilesToZip,
@@ -49,6 +50,10 @@ export const ModalExport = ({ onClose, doc }: ModalExportProps) => {
   const exportXL = useExportXL?.(doc, editor);
   const [format, setFormat] = useState(
     exportXL?.formats.find((opt) => opt.value === 'pdf')?.value || 'html',
+  );
+  // Unchecked when the document already opens with its title.
+  const [includeTitle, setIncludeTitle] = useState(
+    () => !startsWithTitle(editor?.document ?? [], doc.title ?? ''),
   );
 
   useEffect(() => {
@@ -119,12 +124,20 @@ export const ModalExport = ({ onClose, doc }: ModalExportProps) => {
       const filename = getExportFilename(documentTitle);
       let downloadExtension = format === 'markdown' ? 'md' : format;
 
-      let blobExport = await exportXL?.docToBlob(format, documentTitle);
+      const exportDocument = includeTitle
+        ? [createTitleBlock(documentTitle), ...editor.document]
+        : editor.document;
+
+      let blobExport = await exportXL?.docToBlob(
+        format,
+        documentTitle,
+        exportDocument,
+      );
 
       if (!blobExport && format === 'markdown') {
         const zip = new JSZip();
         const blocks = await expandDocChildrenBlocks(
-          structuredClone(editor.document),
+          structuredClone(exportDocument),
           doc.id,
           queryClient,
         );
@@ -151,7 +164,7 @@ export const ModalExport = ({ onClose, doc }: ModalExportProps) => {
       if (!blobExport && format === 'html') {
         // Use BlockNote "full HTML" export so that we stay closer to the editor rendering.
         const fullHtml = editor.blocksToFullHTML(
-          await expandDocChildrenBlocks(editor.document, doc.id, queryClient),
+          await expandDocChildrenBlocks(exportDocument, doc.id, queryClient),
         );
 
         // Parse HTML and fetch media so that we can package a fully offline HTML document in a ZIP.
@@ -160,7 +173,7 @@ export const ModalExport = ({ onClose, doc }: ModalExportProps) => {
 
         const zip = new JSZip();
 
-        improveHtmlAccessibility(parsedDocument, documentTitle);
+        improveHtmlAccessibility(parsedDocument);
         await addMediaFilesToZip(parsedDocument, zip, mediaUrl);
 
         const lang = i18next.language || fallbackLng;
@@ -328,6 +341,13 @@ export const ModalExport = ({ onClose, doc }: ModalExportProps) => {
             onChange={(options) => setFormat(options.target.value as string)}
           />
         </Box>
+        <Checkbox
+          label={t('Include document title', {
+            description: 'Checkbox label in the export dialog',
+          })}
+          checked={includeTitle}
+          onChange={(e) => setIncludeTitle(e.target.checked)}
+        />
 
         {isExporting && (
           <Box
