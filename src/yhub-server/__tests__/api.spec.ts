@@ -283,12 +283,20 @@ describe('ready', () => {
     return endpoint.opts.get.handler;
   };
 
-  const probe = async (set: () => Promise<unknown>) => {
+  const probe = async (
+    set: () => Promise<unknown>,
+    xInfoGroups: () => Promise<unknown> = async () => [{ name: 'yhub:worker' }],
+  ) => {
     const handler = await readyHandler();
     const res = await handler({
       yhub: {
         persistence: { sql: vi.fn(async () => [{ '?column?': 1 }]) },
-        stream: { prefix: 'yhub', redis: { set: vi.fn(set) } },
+        stream: {
+          prefix: 'yhub',
+          redis: { set: vi.fn(set), xInfoGroups },
+          workerStreamName: 'yhub:worker',
+          workerGroupName: 'yhub:worker',
+        },
       },
     });
     const body = (await res.json()) as {
@@ -301,7 +309,10 @@ describe('ready', () => {
   it('is ready when both stores answer', async () => {
     expect(await probe(async () => 'OK')).toEqual({
       status: 200,
-      body: { status: 'ready', checks: { postgres: 'ok', redis: 'ok' } },
+      body: {
+        status: 'ready',
+        checks: { postgres: 'ok', redis: 'ok', worker: 'ok' },
+      },
     });
   });
 
@@ -314,7 +325,7 @@ describe('ready', () => {
       status: 503,
       body: {
         status: 'unready',
-        checks: { postgres: 'ok', redis: 'readonly' },
+        checks: { postgres: 'ok', redis: 'readonly', worker: 'ok' },
       },
     });
   });
@@ -327,5 +338,24 @@ describe('ready', () => {
     expect(result.status).toBe(503);
     expect(result.body.checks.redis).toBe('unreachable');
     expect(JSON.stringify(result.body)).not.toContain('secret');
+  });
+
+  it.each([
+    ['the group is gone', async () => []],
+    [
+      'the stream is gone',
+      async () => {
+        throw new Error('ERR no such key');
+      },
+    ],
+  ])('is not ready when %s', async (_, xInfoGroups) => {
+    const result = await probe(async () => 'OK', xInfoGroups);
+
+    expect(result.status).toBe(503);
+    expect(result.body.checks).toEqual({
+      postgres: 'ok',
+      redis: 'ok',
+      worker: 'unreachable',
+    });
   });
 });
