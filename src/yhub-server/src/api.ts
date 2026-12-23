@@ -120,11 +120,21 @@ const checkStore = async (
   } catch (err) {
     readyLog.warn(
       { store: name, err: err instanceof Error ? err.message : String(err) },
-      'store is unreachable',
+      'store is unusable',
     );
     return [name, 'unreachable'];
   } finally {
     clearTimeout(timer);
+  }
+};
+
+// Redis answering is not enough: yhub creates the consumer group of its worker
+// at startup only, and refuses every update once a redis that lost its data has
+// dropped it.
+const checkWorkerGroup = async ({ stream }: YHub): Promise<void> => {
+  const groups = await stream.redis.xInfoGroups(stream.workerStreamName);
+  if (!groups.some(({ name }) => name === stream.workerGroupName)) {
+    throw new Error(`no consumer group ${stream.workerGroupName}`);
   }
 };
 
@@ -153,7 +163,7 @@ export const api = [
         const checks = Object.fromEntries(
           await Promise.all([
             checkStore('postgres', () => req.yhub.persistence.sql`SELECT 1`),
-            checkStore('redis', () => req.yhub.stream.redis.ping()),
+            checkStore('redis', () => checkWorkerGroup(req.yhub)),
           ]),
         );
         const ready = Object.values(checks).every((state) => state === 'ok');

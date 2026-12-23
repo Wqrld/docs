@@ -264,3 +264,47 @@ describe('create-ydoc', () => {
     expect(yhub.stream.addMessage).not.toHaveBeenCalled();
   });
 });
+
+describe('ready', () => {
+  const ready = async (xInfoGroups: () => Promise<unknown>) => {
+    const { api } = await import('../src/api.js');
+    const endpoint = (
+      api as unknown as Array<{
+        name: string;
+        opts: { get: { handler: Handler } };
+      }>
+    ).find((e) => e.name === 'ready');
+    return endpoint!.opts.get.handler({
+      yhub: {
+        persistence: { sql: async () => [] },
+        stream: {
+          redis: { xInfoGroups },
+          workerStreamName: 'yhub:worker',
+          workerGroupName: 'yhub:worker',
+        },
+      },
+    });
+  };
+
+  it('is ready while the consumer group of the worker exists', async () => {
+    const response = await ready(async () => [{ name: 'yhub:worker' }]);
+    expect(response.status).toBe(200);
+  });
+
+  it.each([
+    ['the group is gone', async () => []],
+    [
+      'the stream is gone',
+      async () => {
+        throw new Error('ERR no such key');
+      },
+    ],
+  ])('is unready when %s', async (_, xInfoGroups) => {
+    const response = await ready(xInfoGroups);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      status: 'unready',
+      checks: { postgres: 'ok', redis: 'unreachable' },
+    });
+  });
+});
